@@ -129,10 +129,20 @@ pub struct Entry {
     pub duration: i64,
 }
 
+/// One job as plain data: no `Arc<Job>` is kept, so a later command cannot change a saved snapshot.
+#[derive(Clone)]
+pub struct SnapEntry {
+    pub config: yt2mp3::Config,
+    pub state: yt2mp3::State,
+    pub url_ok: bool,
+    pub live: bool,
+    pub duration: i64,
+}
+
 /// Plain data: every job by its config and state, and a copy of the fake outside world.
 #[derive(Clone)]
 pub struct Snapshot {
-    jobs: BTreeMap<i64, Entry>,
+    jobs: BTreeMap<i64, SnapEntry>,
     fs: FsData,
     meta: HashMap<String, Meta>,
 }
@@ -245,8 +255,24 @@ impl Instance {
     }
 
     pub fn snapshot(&self) -> Snapshot {
+        let jobs = self
+            .jobs()
+            .iter()
+            .map(|(key, entry)| {
+                (
+                    *key,
+                    SnapEntry {
+                        config: entry.job.config().clone(),
+                        state: entry.job.state(),
+                        url_ok: entry.url_ok,
+                        live: entry.live,
+                        duration: entry.duration,
+                    },
+                )
+            })
+            .collect();
         Snapshot {
-            jobs: self.jobs().clone(),
+            jobs,
             fs: self.fs.with().clone(),
             meta: self.meta.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
@@ -254,7 +280,16 @@ impl Instance {
 
     /// The state is replaced in place: the ports keep the same maps, so they keep serving.
     pub fn restore(&self, snap: &Snapshot) {
-        *self.jobs() = snap.jobs.clone();
+        *self.jobs() = snap
+            .jobs
+            .iter()
+            .map(|(key, e)| {
+                (
+                    *key,
+                    Entry { job: Arc::new(Job::from_parts(e.config.clone(), e.state)), url_ok: e.url_ok, live: e.live, duration: e.duration },
+                )
+            })
+            .collect();
         *self.fs.with() = snap.fs.clone();
         *self.meta.lock().unwrap_or_else(|e| e.into_inner()) = snap.meta.clone();
     }
