@@ -1,0 +1,14 @@
+[package]
+name = "yt2mp3-spectron"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "yt2mp3-spectron"
+path = "src/main.rs"
+
+[dependencies]
+yt2mp3 = { path = ".." }
+serde_json = "1"
+sha2 = "0.11"
+libc = "0.2"
