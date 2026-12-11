@@ -1,0 +1,282 @@
+{
+    "ir": {
+        "sha256": "35642148f6503c1ff5306570324ef3c62c63b7b29ef4c47b22f7348ce489f837"
+    },
+    "name": "yt2mp3",
+    "rules": "v1",
+    "machines": {
+        "job": {
+            "config": {
+                "id": "job",
+                "initial": "new",
+                "states": {
+                    "new": {
+                        "on": {
+                            "run": [
+                                {
+                                    "target": "rejected",
+                                    "guard": "badUrl",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "rejected",
+                                    "guard": "isLive",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "rejected",
+                                    "guard": "tooLong",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "skipped",
+                                    "guard": "outputTaken",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "failed",
+                                    "guard": "downloadGaveUp",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "failed",
+                                    "guard": "convertFailed",
+                                    "actions": []
+                                },
+                                {
+                                    "target": "done",
+                                    "actions": [
+                                        "writeMp3"
+                                    ]
+                                }
+                            ],
+                            "interrupt": [
+                                {
+                                    "target": "canceled",
+                                    "actions": []
+                                }
+                            ]
+                        }
+                    },
+                    "done": {
+                        "meta": {
+                            "ignore": [
+                                "run",
+                                "interrupt"
+                            ]
+                        }
+                    },
+                    "rejected": {
+                        "meta": {
+                            "ignore": [
+                                "run",
+                                "interrupt"
+                            ]
+                        }
+                    },
+                    "skipped": {
+                        "meta": {
+                            "ignore": [
+                                "run",
+                                "interrupt"
+                            ]
+                        }
+                    },
+                    "failed": {
+                        "meta": {
+                            "ignore": [
+                                "run",
+                                "interrupt"
+                            ]
+                        }
+                    },
+                    "canceled": {
+                        "meta": {
+                            "ignore": [
+                                "run",
+                                "interrupt"
+                            ]
+                        }
+                    }
+                }
+            },
+            "setup": {
+                "types": {
+                    "key": "id",
+                    "context": {
+                        "id": "int",
+                        "output": "int",
+                        "url_ok": "bool",
+                        "live": "bool",
+                        "duration": "int",
+                        "max_minutes": "int",
+                        "retries": "int",
+                        "overwrite": "bool"
+                    },
+                    "spawnedBy": "outside",
+                    "input": [
+                        "output",
+                        "url_ok",
+                        "live",
+                        "duration",
+                        "max_minutes",
+                        "retries",
+                        "overwrite"
+                    ],
+                    "events": {
+                        "run": {
+                            "tier": "outside",
+                            "payload": {
+                                "fails": "int",
+                                "convert_ok": "bool"
+                            }
+                        },
+                        "interrupt": {
+                            "tier": "outside",
+                            "payload": {}
+                        }
+                    }
+                },
+                "reads": {
+                    "done_same_output": {
+                        "of": "job",
+                        "states": [
+                            "done"
+                        ],
+                        "match": {
+                            "output": "output"
+                        },
+                        "newest": true
+                    }
+                },
+                "guards": {
+                    "badUrl": {
+                        "reads": [],
+                        "spec": {
+                            "not": {
+                                "field": "url_ok"
+                            }
+                        },
+                        "note": "the URL is not a YouTube video URL"
+                    },
+                    "isLive": {
+                        "reads": [],
+                        "spec": {
+                            "field": "live"
+                        },
+                        "note": "the video is a live stream"
+                    },
+                    "tooLong": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                ">",
+                                "duration",
+                                "max_minutes"
+                            ]
+                        },
+                        "note": "the video is longer than --max-minutes"
+                    },
+                    "outputTaken": {
+                        "reads": [
+                            "done_same_output"
+                        ],
+                        "spec": {
+                            "all": [
+                                {
+                                    "not": {
+                                        "field": "overwrite"
+                                    }
+                                },
+                                {
+                                    "exists": "done_same_output"
+                                }
+                            ]
+                        },
+                        "note": "an earlier job wrote the output file and --overwrite was not given"
+                    },
+                    "downloadGaveUp": {
+                        "reads": [],
+                        "spec": {
+                            "cmp": [
+                                ">",
+                                "$event.fails",
+                                "retries"
+                            ]
+                        },
+                        "note": "more attempts fail than 1 + --retries allows"
+                    },
+                    "convertFailed": {
+                        "reads": [],
+                        "spec": {
+                            "not": {
+                                "event": "convert_ok"
+                            }
+                        },
+                        "note": "ffmpeg failed"
+                    }
+                },
+                "actions": {
+                    "writeMp3": [
+                        {
+                            "effect": "write_mp3",
+                            "payload": {
+                                "output": "output"
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    },
+    "properties": {
+        "outcome_final": {
+            "note": "A finished job never changes: no command moves it out of its outcome (rule 9).",
+            "stays": {
+                "machine": "job",
+                "states": [
+                    "done",
+                    "rejected",
+                    "skipped",
+                    "failed",
+                    "canceled"
+                ]
+            }
+        },
+        "one_mp3": {
+            "effect": "write_mp3",
+            "machine": "job",
+            "max": 1,
+            "note": "A job writes its mp3 at most once (rule 7)."
+        }
+    },
+    "bounds": {
+        "instances": 2,
+        "contacts": [],
+        "clock": [
+            0
+        ],
+        "clockMs": 3600000,
+        "values": {
+            "output": [
+                1
+            ],
+            "max_minutes": [
+                10
+            ],
+            "duration": [
+                9,
+                10,
+                11
+            ],
+            "retries": [
+                3
+            ],
+            "fails": [
+                2,
+                3,
+                4
+            ]
+        }
+    }
+}
