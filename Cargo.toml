@@ -1,6 +1,8 @@
 [package]
 name = "yt2mp3"
 edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Turn a YouTube video into an MP3 file from your terminal"
 
 [workspace]
 members = [".", "adapter"]
