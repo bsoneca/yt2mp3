@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Map, Value};
-use yt2mp3::{Encoder, Fs, Job, Meta, PortError, Ports, Publish, RunError, Video};
+use yt2mp3::{Encoder, Fs, Job, Meta, PortError, Ports, Publish, Rejection, RunError, Video};
 
 use crate::run::{hook, plan, with_plan, Plan};
 
@@ -120,6 +120,15 @@ impl Fs for FakeFs {
     }
 }
 
+/// The reason code of a rejection: 1 not a YouTube URL, 2 live, 3 too long. None keeps no key.
+fn reason_code(rejection: &Rejection) -> i64 {
+    match rejection {
+        Rejection::NotYoutubeUrl => 1,
+        Rejection::Live => 2,
+        Rejection::TooLong { .. } => 3,
+    }
+}
+
 /// A job and what the create said about it: the code holds none of it.
 #[derive(Clone)]
 pub struct Entry {
@@ -134,6 +143,7 @@ pub struct Entry {
 pub struct SnapEntry {
     pub config: yt2mp3::Config,
     pub state: yt2mp3::State,
+    pub rejection: Option<Rejection>,
     pub url_ok: bool,
     pub live: bool,
     pub duration: i64,
@@ -236,6 +246,9 @@ impl Instance {
                 fields.insert("max_minutes".to_string(), json!(cfg.max_minutes));
                 fields.insert("retries".to_string(), json!(cfg.retries));
                 fields.insert("overwrite".to_string(), json!(cfg.overwrite));
+                if let Some(rejection) = entry.job.rejection() {
+                    fields.insert("reason".to_string(), json!(reason_code(&rejection)));
+                }
                 (
                     format!("job/{}", key),
                     json!({"state": entry.job.state().name(), "fields": fields}),
@@ -264,6 +277,7 @@ impl Instance {
                     SnapEntry {
                         config: entry.job.config().clone(),
                         state: entry.job.state(),
+                        rejection: entry.job.rejection(),
                         url_ok: entry.url_ok,
                         live: entry.live,
                         duration: entry.duration,
@@ -286,7 +300,7 @@ impl Instance {
             .map(|(key, e)| {
                 (
                     *key,
-                    Entry { job: Arc::new(Job::from_parts(e.config.clone(), e.state)), url_ok: e.url_ok, live: e.live, duration: e.duration },
+                    Entry { job: Arc::new(Job::restore(e.config.clone(), e.state, e.rejection)), url_ok: e.url_ok, live: e.live, duration: e.duration },
                 )
             })
             .collect();

@@ -3,7 +3,7 @@
         "sha256": "35642148f6503c1ff5306570324ef3c62c63b7b29ef4c47b22f7348ce489f837"
     },
     "name": "yt2mp3",
-    "rules": "v1",
+    "rules": "v2",
     "machines": {
         "job": {
             "config": {
@@ -16,17 +16,23 @@
                                 {
                                     "target": "rejected",
                                     "guard": "badUrl",
-                                    "actions": []
+                                    "actions": [
+                                        "whyBadUrl"
+                                    ]
                                 },
                                 {
                                     "target": "rejected",
                                     "guard": "isLive",
-                                    "actions": []
+                                    "actions": [
+                                        "whyLive"
+                                    ]
                                 },
                                 {
                                     "target": "rejected",
                                     "guard": "tooLong",
-                                    "actions": []
+                                    "actions": [
+                                        "whyTooLong"
+                                    ]
                                 },
                                 {
                                     "target": "skipped",
@@ -111,7 +117,8 @@
                         "duration": "int",
                         "max_minutes": "int",
                         "retries": "int",
-                        "overwrite": "bool"
+                        "overwrite": "bool",
+                        "reason": "int?"
                     },
                     "spawnedBy": "outside",
                     "input": [
@@ -222,6 +229,27 @@
                             "effect": "write_mp3",
                             "payload": {
                                 "output": "output"
+                            }
+                        }
+                    ],
+                    "whyBadUrl": [
+                        {
+                            "set": {
+                                "reason": 1
+                            }
+                        }
+                    ],
+                    "whyLive": [
+                        {
+                            "set": {
+                                "reason": 2
+                            }
+                        }
+                    ],
+                    "whyTooLong": [
+                        {
+                            "set": {
+                                "reason": 3
                             }
                         }
                     ]

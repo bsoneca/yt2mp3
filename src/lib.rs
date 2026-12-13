@@ -201,6 +201,13 @@ impl State {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rejection {
+    NotYoutubeUrl,
+    Live,
+    TooLong { minutes: i64, max_minutes: i64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunError {
     NotNew(State),
@@ -234,6 +241,17 @@ impl Job {
 
     pub fn state(&self) -> State {
         self.read_state()
+    }
+
+    /// Why the job was rejected. (This version records no reason.)
+    pub fn rejection(&self) -> Option<Rejection> {
+        None
+    }
+
+    /// Rebuild a job from its parts, its rejection reason included. (This version keeps no reason.)
+    pub fn restore(config: Config, state: State, rejection: Option<Rejection>) -> Job {
+        let _ = rejection;
+        Job::from_parts(config, state)
     }
 
     pub fn interrupt(&self) -> Result<(), State> {
