@@ -8,6 +8,13 @@ pub struct Meta {
     pub duration_minutes: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rejection {
+    NotYoutubeUrl,
+    Live,
+    TooLong { minutes: i64, max_minutes: i64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PortError(pub String);
 
@@ -211,7 +218,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub struct Job {
     config: Config,
-    state: Mutex<State>,
+    state: Mutex<(State, Option<Rejection>)>,
     commit: Mutex<()>,
 }
 
@@ -221,11 +228,20 @@ impl Job {
     }
 
     pub fn from_parts(config: Config, state: State) -> Job {
+        Job::restore(config, state, None)
+    }
+
+    /// Rebuild a job from its parts, its rejection reason included.
+    pub fn restore(config: Config, state: State, rejection: Option<Rejection>) -> Job {
         Job {
             config,
-            state: Mutex::new(state),
+            state: Mutex::new((state, rejection)),
             commit: Mutex::new(()),
         }
+    }
+
+    pub fn rejection(&self) -> Option<Rejection> {
+        self.lock(&self.state).1
     }
 
     pub fn config(&self) -> &Config {
@@ -239,11 +255,11 @@ impl Job {
     pub fn interrupt(&self) -> Result<(), State> {
         let _commit = self.lock(&self.commit);
         let mut state = self.lock(&self.state);
-        if *state == State::New {
-            *state = State::Canceled;
+        if state.0 == State::New {
+            state.0 = State::Canceled;
             Ok(())
         } else {
-            Err(*state)
+            Err(state.0)
         }
     }
 
@@ -251,7 +267,7 @@ impl Job {
         self.check_open()?;
 
         if !is_youtube_url(&self.config.url) {
-            return self.commit_as(State::Rejected);
+            return self.commit_rejected(Rejection::NotYoutubeUrl);
         }
 
         let meta = match ports.video.metadata(&self.config.url) {
@@ -262,10 +278,13 @@ impl Job {
         self.check_open()?;
 
         if meta.live {
-            return self.commit_as(State::Rejected);
+            return self.commit_rejected(Rejection::Live);
         }
         if meta.duration_minutes > self.config.max_minutes {
-            return self.commit_as(State::Rejected);
+            return self.commit_rejected(Rejection::TooLong {
+                minutes: meta.duration_minutes,
+                max_minutes: self.config.max_minutes,
+            });
         }
 
         if !self.config.overwrite && ports.fs.exists(&self.config.out).map_err(RunError::Port)? {
@@ -327,7 +346,7 @@ impl Job {
             Ok(Publish::Published) => State::Done,
             Ok(Publish::AlreadyExists) => State::Skipped,
         };
-        *self.lock(&self.state) = state;
+        self.lock(&self.state).0 = state;
         drop(_commit);
         cleanup(ports, &tmp_audio, &tmp_mp3);
         Ok(state)
@@ -339,8 +358,18 @@ impl Job {
         if current != State::New {
             return Err(RunError::NotNew(current));
         }
-        *self.lock(&self.state) = state;
+        self.lock(&self.state).0 = state;
         Ok(state)
+    }
+
+    fn commit_rejected(&self, why: Rejection) -> Result<State, RunError> {
+        let _commit = self.lock(&self.commit);
+        let current = self.read_state();
+        if current != State::New {
+            return Err(RunError::NotNew(current));
+        }
+        *self.lock(&self.state) = (State::Rejected, Some(why));
+        Ok(State::Rejected)
     }
 
     fn check_open(&self) -> Result<(), RunError> {
@@ -352,7 +381,7 @@ impl Job {
     }
 
     fn read_state(&self) -> State {
-        *self.lock(&self.state)
+        self.lock(&self.state).0
     }
 
     fn lock<'a, T>(&'a self, m: &'a Mutex<T>) -> std::sync::MutexGuard<'a, T> {
@@ -565,6 +594,7 @@ mod tests {
         let job = Job::new(config("https://example.com/x".into(), 60, 3));
         assert_eq!(job.run(&ports), Ok(State::Rejected));
         assert_eq!(job.state(), State::Rejected);
+        assert_eq!(job.rejection(), Some(Rejection::NotYoutubeUrl));
         assert!(video.calls.lock().unwrap().is_empty());
         assert!(fs.calls.lock().unwrap().is_empty());
     }
@@ -584,6 +614,7 @@ mod tests {
         let job = Job::new(config(url("dQw4w9WgXcQ"), 10, 3));
         assert_eq!(job.run(&ports), Ok(State::Done));
         assert_eq!(job.state(), State::Done);
+        assert_eq!(job.rejection(), None);
     }
 
     #[test]
@@ -601,6 +632,31 @@ mod tests {
         let job = Job::new(config(url("dQw4w9WgXcQ"), 10, 3));
         assert_eq!(job.run(&ports), Ok(State::Rejected));
         assert_eq!(job.state(), State::Rejected);
+        assert_eq!(
+            job.rejection(),
+            Some(Rejection::TooLong {
+                minutes: 11,
+                max_minutes: 10
+            })
+        );
+    }
+
+    #[test]
+    fn run_live_is_rejected() {
+        let (ports, _, _) = fake_ports(
+            FakeVideo {
+                meta: Meta {
+                    live: true,
+                    duration_minutes: 11,
+                },
+                ..Default::default()
+            },
+            FakeFs::default(),
+        );
+        let job = Job::new(config(url("dQw4w9WgXcQ"), 10, 3));
+        assert_eq!(job.run(&ports), Ok(State::Rejected));
+        assert_eq!(job.state(), State::Rejected);
+        assert_eq!(job.rejection(), Some(Rejection::Live));
     }
 
     #[test]
@@ -647,6 +703,20 @@ mod tests {
     }
 
     #[test]
+    fn rejection_is_none_when_canceled_first() {
+        let (ports, _, _) = fake_ports(FakeVideo::default(), FakeFs::default());
+        let job = Job::new(config("https://example.com/x".into(), 60, 3));
+        assert_eq!(job.interrupt(), Ok(()));
+        let result = job.run(&ports);
+        assert!(
+            matches!(result, Err(RunError::NotNew(State::Canceled))),
+            "expected NotNew(Canceled), got {:?}",
+            result
+        );
+        assert_eq!(job.rejection(), None);
+    }
+
+    #[test]
     fn interrupt_cancels_and_locks_the_state() {
         let job = Job::new(config(url("dQw4w9WgXcQ"), 60, 3));
         assert_eq!(job.interrupt(), Ok(()));
@@ -655,5 +725,12 @@ mod tests {
 
         let done = Job::from_parts(config(url("dQw4w9WgXcQ"), 60, 3), State::Done);
         assert_eq!(done.interrupt(), Err(State::Done));
+    }
+
+    #[test]
+    fn restore_keeps_the_rejection() {
+        let job = Job::restore(config(url("dQw4w9WgXcQ"), 60, 3), State::Rejected, Some(Rejection::Live));
+        assert_eq!(job.state(), State::Rejected);
+        assert_eq!(job.rejection(), Some(Rejection::Live));
     }
 }

@@ -16,6 +16,8 @@
 //   9. A job that finished (done, rejected, skipped, failed, canceled) never changes again.
 //  10. A failure reading the video's metadata, checking the output or publishing the mp3 leaves the job as it
 //      was: the command errors and running it again decides it (check.cue: faults, retryable).
+//  11. A rejected job says why: 1 not a YouTube video URL, 2 a live stream, 3 longer than --max-minutes
+//      (`reason`, rules v2). A job that was not rejected has no reason, a canceled one included.
 // `flow` is the source; `lowered` is the program the kernel reads (exported to yt2mp3.json).
 package spectron
 
@@ -24,7 +26,7 @@ flow: #Flow & {
 	ir: sha256: "35642148f6503c1ff5306570324ef3c62c63b7b29ef4c47b22f7348ce489f837"
 
 	name:  "yt2mp3"
-	rules: "v1"
+	rules: "v2"
 
 	machines: job: {
 		chart: {
@@ -34,9 +36,9 @@ flow: #Flow & {
 					new: on: {
 						// rules 1 to 7, tried in order
 						run: [
-							{target: "rejected", guard: "badUrl"},
-							{target: "rejected", guard: "isLive"},
-							{target: "rejected", guard: "tooLong"},
+							{target: "rejected", guard: "badUrl", actions: ["whyBadUrl"]},
+							{target: "rejected", guard: "isLive", actions: ["whyLive"]},
+							{target: "rejected", guard: "tooLong", actions: ["whyTooLong"]},
 							{target: "skipped", guard: "outputTaken"},
 							{target: "failed", guard: "downloadGaveUp"},
 							{target: "failed", guard: "convertFailed"},
@@ -56,9 +58,10 @@ flow: #Flow & {
 				types: {
 					// The invocation: output names the output file (two jobs with the same output write the same file);
 					// duration and max_minutes are minutes; url_ok and live come from the URL and the video's metadata.
+					// reason (rule 11): why a rejected job was rejected; absent until then.
 					context: {type: "object", fields: {
 						id: #Int, output: #Int, url_ok: #Bool, live: #Bool, duration: #Int, max_minutes: #Int
-						retries: #Int, overwrite: #Bool
+						retries: #Int, overwrite: #Bool, reason: #Int
 					}}
 					input: {type: "object", fields: {
 						output: #Int, url_ok: #Bool, live: #Bool, duration: #Int, max_minutes: #Int
@@ -84,6 +87,8 @@ flow: #Flow & {
 			}
 		}
 
+		optional: context: ["reason"]
+
 		key:       "id"
 		spawnedBy: "outside"
 
@@ -108,7 +113,13 @@ flow: #Flow & {
 			convertFailed:  {spec: {not: {event: "convert_ok"}}, note: "ffmpeg failed"}
 		}
 
-		actions: writeMp3: [{effect: "write_mp3", payload: {output: "output"}}]
+		actions: {
+			writeMp3: [{effect: "write_mp3", payload: {output: "output"}}]
+			// rule 11
+			whyBadUrl:  [{set: reason: 1}]
+			whyLive:    [{set: reason: 2}]
+			whyTooLong: [{set: reason: 3}]
+		}
 	}
 
 	properties: {
