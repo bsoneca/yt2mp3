@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "yt2mp3"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ctrlc",
  "serde_json",

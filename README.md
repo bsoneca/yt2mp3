@@ -28,7 +28,7 @@ brew install yt-dlp ffmpeg
 Then build and install yt2mp3:
 
 ```bash
-cargo install --git https://github.com/bsoneca/yt2mp3 yt2mp3
+cargo install --git https://github.com/bsoneca/yt2mp3 --tag v0.1.0 yt2mp3
 ```
 
 ## Use
@@ -52,6 +52,16 @@ yt2mp3 https://youtu.be/dQw4w9WgXcQ --max-minutes 120
 ```
 
 It accepts `youtube.com/watch?v=…`, `m.youtube.com` and `youtu.be/…` links. Quote a link that has `?` or `&` in it, so your shell leaves it alone.
+
+## Use it from Claude Code
+
+The repo ships a [Claude Code skill](skills/yt2mp3/SKILL.md): paste a YouTube link and ask Claude to convert it, and it checks the link, offers to install whatever is missing, runs yt2mp3, explains anything that goes wrong, and hands you the MP3. To add it:
+
+```bash
+mkdir -p ~/.claude/skills/yt2mp3
+curl -fsSL https://raw.githubusercontent.com/bsoneca/yt2mp3/v0.1.0/skills/yt2mp3/SKILL.md \
+  -o ~/.claude/skills/yt2mp3/SKILL.md
+```
 
 ## What to expect
 

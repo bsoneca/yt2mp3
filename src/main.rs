@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use yt2mp3::{Config, Encoder, Fs, Job, Meta, Ports, PortError, Publish, State, Video};
+use yt2mp3::{Config, Encoder, Fs, Job, Meta, Ports, PortError, Publish, Rejection, State, Video};
 
 const USAGE: &str = "usage: yt2mp3 <url> [--out <file>] [--overwrite] [--max-minutes N] [--retries N]";
 
@@ -197,7 +197,7 @@ fn main() {
             fail(0);
         }
         Ok(State::Rejected) => {
-            println!("rejected: {}", reason(job.config()));
+            println!("rejected: {}", reason(job.rejection()));
             fail(2);
         }
         Ok(State::Failed) => {
@@ -225,9 +225,17 @@ fn main() {
     }
 }
 
-fn reason(config: &Config) -> &'static str {
-    if !yt2mp3::is_youtube_url(&config.url) {
-        return "not a YouTube video URL";
+fn reason(rejection: Option<Rejection>) -> String {
+    match rejection {
+        Some(Rejection::NotYoutubeUrl) => "not a YouTube video URL".to_string(),
+        Some(Rejection::Live) => "live streams are not supported".to_string(),
+        Some(Rejection::TooLong {
+            minutes,
+            max_minutes,
+        }) => format!(
+            "the video is {} minutes long, over --max-minutes {}",
+            minutes, max_minutes
+        ),
+        None => "rejected".to_string(),
     }
-    "rejected"
 }
